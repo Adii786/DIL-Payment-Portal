@@ -247,7 +247,7 @@ let state = {
   loginError:'',
   rsmView:'today',       // today | yesterday | mtd
   tsmView:'daily', tsmDailyData:null, tsmMtdData:null, tsmMtdMode:'mtd', tsmOverdueMap:null, tsmSelectedTown:null,
-  investmentData:null, invReqList:null, invReqFilter:'',
+  investmentData:null, invReqList:null, invReqFilter:'', osMonth:null, osData:null,
   selectedTown:null,
   todayRecord:null,
   yesterdayRecord:null,
@@ -743,7 +743,7 @@ function resetAllViewState(){
     nsmDailyRecords:null, nsmMtdData:null, nsmYtdData:null, nsmOverdueMap:null, overdueForDate:null,
     tsmDailyData:null, tsmMtdData:null, tsmOverdueMap:null, tsmSelectedTown:null,
     tvaRows:null, tvaSelectedTown:null,
-    investmentData:null, invReqList:null,
+    investmentData:null, invReqList:null, osMonth:null, osData:null,
     customerTownMapList:null, overdueUploadResult:null, overdueUploadDate:null,
     rsmView:'today', rsmMtdMode:'mtd', nsmView:'daily', tsmView:'daily', tsmMtdMode:'mtd',
     nsmDate:todayStr(), expandedRsm:null, selectedTown:null,
@@ -802,6 +802,7 @@ function renderRsmShell(){
       <button class="tab ${state.rsmView==='mtd'?'active':''}" onclick="setRsmView('mtd')">MTD Report</button>
       <button class="tab ${state.rsmView==='achievement'?'active':''}" onclick="setRsmView('achievement')">Target vs Achievement</button>
       <button class="tab ${state.rsmView==='investment'?'active':''}" onclick="setRsmView('investment')">Investment Tracker</button>
+      <button class="tab ${state.rsmView==='orderstatus'?'active':''}" onclick="setRsmView('orderstatus')">Order Status</button>
     </div>
     <div id="rsmBody"><div class="loading">Loading…</div></div>
   </div>
@@ -812,6 +813,7 @@ function renderRsmShell(){
       <button class="bottom-nav-item ${state.rsmView==='mtd'?'active':''}" onclick="setRsmView('mtd')"><span class="ic">▤</span>MTD</button>
       <button class="bottom-nav-item ${state.rsmView==='achievement'?'active':''}" onclick="setRsmView('achievement')"><span class="ic">◈</span>T v A</button>
       <button class="bottom-nav-item ${state.rsmView==='investment'?'active':''}" onclick="setRsmView('investment')"><span class="ic">$</span>Invest.</button>
+      <button class="bottom-nav-item ${state.rsmView==='orderstatus'?'active':''}" onclick="setRsmView('orderstatus')"><span class="ic">▣</span>Orders</button>
     </div>
   </div>`;
 }
@@ -833,6 +835,9 @@ async function loadRsmView(gen){
   } else if(state.rsmView==='investment'){
     if(!state.investmentData) state.investmentData = await computeInvestmentTrackerRows(TOWN_DATA[rsmId].towns);
     if(gen===renderGen) body.innerHTML = renderInvestmentTracker(TOWN_DATA[rsmId].name, TOWN_DATA[rsmId].towns);
+  } else if(state.rsmView==='orderstatus'){
+    const t = TOWN_DATA[rsmId];
+    await loadOrderStatusView(body, gen, t.towns, rows=>[{label:t.name, rows}], t.name);
   } else if(state.rsmView==='mtd'){
     if(!state.rsmMtdMode) state.rsmMtdMode = 'mtd';
     if(state.rsmMtdMode==='ytd'){
@@ -1368,6 +1373,7 @@ function renderTsmShell(){
       <button class="tab ${state.tsmView==='mtd'?'active':''}" onclick="setTsmView('mtd')">MTD Dashboard</button>
       <button class="tab ${state.tsmView==='achievement'?'active':''}" onclick="setTsmView('achievement')">Target vs Achievement</button>
       <button class="tab ${state.tsmView==='investment'?'active':''}" onclick="setTsmView('investment')">Investment Tracker</button>
+      <button class="tab ${state.tsmView==='orderstatus'?'active':''}" onclick="setTsmView('orderstatus')">Order Status</button>
     </div>
     <div id="nsmBody"><div class="loading">Loading…</div></div>
   </div>
@@ -1377,6 +1383,7 @@ function renderTsmShell(){
       <button class="bottom-nav-item ${state.tsmView==='mtd'?'active':''}" onclick="setTsmView('mtd')"><span class="ic">▤</span>MTD</button>
       <button class="bottom-nav-item ${state.tsmView==='achievement'?'active':''}" onclick="setTsmView('achievement')"><span class="ic">◈</span>T v A</button>
       <button class="bottom-nav-item ${state.tsmView==='investment'?'active':''}" onclick="setTsmView('investment')"><span class="ic">$</span>Invest.</button>
+      <button class="bottom-nav-item ${state.tsmView==='orderstatus'?'active':''}" onclick="setTsmView('orderstatus')"><span class="ic">▣</span>Orders</button>
     </div>
   </div>`;
 }
@@ -1416,6 +1423,8 @@ async function loadTsmView(gen){
     } else if(state.tsmView==='investment'){
       if(!state.investmentData) state.investmentData = await computeInvestmentTrackerRows(towns);
       if(gen===renderGen) body.innerHTML = renderInvestmentTracker(state.user.name, towns);
+    } else if(state.tsmView==='orderstatus'){
+      await loadOrderStatusView(body, gen, towns, rows=>[{label:state.user.name, rows}], state.user.name);
     } else {
       if(!state.tsmDailyData){
         const rsmIds = tsmScopedRsmIds();
@@ -1565,9 +1574,11 @@ function renderNsmShell(){
       <button class="tab ${state.nsmView==='mtd'?'active':''}" onclick="setNsmView('mtd')">MTD Dashboard</button>
       ${canViewTva ? `<button class="tab ${state.nsmView==='achievement'?'active':''}" onclick="setNsmView('achievement')">Target vs Achievement</button>` : ''}
       ${canViewTva ? `<button class="tab ${state.nsmView==='investment'?'active':''}" onclick="setNsmView('investment')">Investment Tracker</button>` : ''}
+      ${canViewTva ? `<button class="tab ${state.nsmView==='orderstatus'?'active':''}" onclick="setNsmView('orderstatus')">Order Status</button>` : ''}
       ${canUploadOverdue ? `<button class="tab ${state.nsmView==='upload'?'active':''}" onclick="setNsmView('upload')">Upload Overdue</button>` : ''}
       ${canUploadTva ? `<button class="tab ${state.nsmView==='tvaupload'?'active':''}" onclick="setNsmView('tvaupload')">T v A Upload</button>` : ''}
       ${canUploadTva ? `<button class="tab ${state.nsmView==='invupload'?'active':''}" onclick="setNsmView('invupload')">Investment Upload</button>` : ''}
+      ${canUploadTva ? `<button class="tab ${state.nsmView==='osupload'?'active':''}" onclick="setNsmView('osupload')">Order Status Upload</button>` : ''}
     </div>
     <div id="nsmBody"><div class="loading">Loading…</div></div>
   </div>
@@ -1577,6 +1588,7 @@ function renderNsmShell(){
       <button class="bottom-nav-item ${state.nsmView==='mtd'?'active':''}" onclick="setNsmView('mtd')"><span class="ic">▤</span>MTD</button>
       ${canViewTva ? `<button class="bottom-nav-item ${state.nsmView==='achievement'?'active':''}" onclick="setNsmView('achievement')"><span class="ic">◈</span>T v A</button>` : ''}
       ${canViewTva ? `<button class="bottom-nav-item ${state.nsmView==='investment'?'active':''}" onclick="setNsmView('investment')"><span class="ic">$</span>Invest.</button>` : ''}
+      ${canViewTva ? `<button class="bottom-nav-item ${state.nsmView==='orderstatus'?'active':''}" onclick="setNsmView('orderstatus')"><span class="ic">▣</span>Orders</button>` : ''}
       ${canUploadOverdue ? `<button class="bottom-nav-item ${state.nsmView==='upload'?'active':''}" onclick="setNsmView('upload')"><span class="ic">⬆</span>Upload</button>` : ''}
       ${canUploadTva ? `<button class="bottom-nav-item ${state.nsmView==='tvaupload'?'active':''}" onclick="setNsmView('tvaupload')"><span class="ic">⬆</span>T v A</button>` : ''}
     </div>
@@ -1596,7 +1608,7 @@ function stopNsmPolling(){
 }
 async function pollNsmBody(){
   if(!state.user || (state.user.role!=='nsm' && state.user.role!=='admin')) return;
-  if(state.nsmView==='upload' || state.nsmView==='achievement' || state.nsmView==='tvaupload' || state.nsmView==='investment' || state.nsmView==='invupload') return; // these tabs manage their own data — never let the daily/MTD poll overwrite them
+  if(state.nsmView==='upload' || state.nsmView==='achievement' || state.nsmView==='tvaupload' || state.nsmView==='investment' || state.nsmView==='invupload' || state.nsmView==='orderstatus' || state.nsmView==='osupload') return; // these tabs manage their own data — never let the daily/MTD poll overwrite them
   const body = document.getElementById('nsmBody');
   if(!body) return; // NSM screen not currently mounted
   const gen = renderGen; // capture now — if navigation happens during this fetch, skip the stale write below
@@ -1642,6 +1654,15 @@ async function loadNsmView(gen){
   }
   if(state.nsmView==='invupload'){
     await loadInvestmentUploadView(gen);
+    return;
+  }
+  if(state.nsmView==='orderstatus'){
+    await loadOrderStatusView(body, gen, ALL_TOWNS_FLAT(),
+      rows=>RSM_IDS.map(id=>({label:TOWN_DATA[id].name, rows:rows.filter(r=>r.rsmId===id)})), 'All Regions');
+    return;
+  }
+  if(state.nsmView==='osupload'){
+    if(gen===renderGen) body.innerHTML = renderOrderStatusUploadPanel();
     return;
   }
   if(!state.nsmOverdueMap) state.nsmOverdueMap = await fetchOverdueMap(null);
@@ -1909,7 +1930,7 @@ function refreshCurrentViewData(){
   } else {
     state.nsmDailyRecords=null; state.nsmMtdData=null; state.nsmYtdData=null; state.nsmOverdueMap=null; state.overdueForDate=null;
   }
-  state.investmentData=null;
+  state.investmentData=null; state.osData=null;
   render();
 }
 document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') refreshCurrentViewData(); });
@@ -2797,6 +2818,12 @@ const TVA_TOWN_ALIASES = {
   'pakpatan': 'Pak Pattan',
   'takht-i-bhai': 'Takht Bahi',
   'pir mahal': 'Pirmahal',
+  'lala musa': 'Lalamusa',
+  'jhang': 'Jhang Saddar',
+  'd.i khan': 'DI Khan',
+  'attock': 'Attock City',
+  'takhat bhai': 'Takht Bahi',
+  'bahawal nagar': 'Bahawalnagar',
 };
 // Simple plain-name normalizer (no "code-Town(Region)" prefix to strip) —
 // used by the investment/balance uploaders, which give plain town names.
@@ -3344,6 +3371,285 @@ async function handleStockCreditUpload(file){
   }
 }
 
+
+/* ============================================================
+   ORDER STATUS & CREDIT TERMS  (month-wise)
+   Per town, for the selected month: whether an order has come in, order
+   value and net sales value so far, the credit terms the town is working
+   on that month, and the town's total receivable at DIL — with a signal
+   so RSMs can see at a glance which towns need attention.
+   ============================================================ */
+function osCurrentMonth(){ return todayStr().slice(0,7); }
+function osSelectedMonth(){ return state.osMonth || osCurrentMonth(); }
+function osMonthLabel(m){
+  const [y,mo] = String(m).split('-').map(Number);
+  return new Date(y, mo-1, 1).toLocaleString('en-US', {month:'long', year:'numeric'});
+}
+function osNum(v){
+  if(v==null) return 0;
+  if(typeof v==='number') return isFinite(v) ? v : 0;
+  const s = String(v).replace(/[,\s]/g,'');
+  if(!s || s==='-') return 0;
+  const n = Number(s);
+  return isNaN(n) ? 0 : n;
+}
+// Signal is deliberately threshold-free: it only reflects what has actually happened.
+function osSignal(received, order, sales){
+  if(received===null) return {key:'nodata',  label:'No data',           fg:'#736F60', bg:'#EFEEE9'};
+  if(!received)       return {key:'none',    label:'No order',          fg:'#C0392B', bg:'#FDECEA'};
+  if(!(sales>0))      return {key:'pending', label:'Awaiting shipment', fg:'#8A6D00', bg:'#FFF3C4'};
+  const pct = Math.round(sales/order*100);
+  return {key:'active', label:`Shipping · ${pct>100?'100%+':pct+'%'}`, fg:'#1E7E34', bg:'#EAF6EC'};
+}
+async function fetchOsMonths(){
+  if(!sb) return [osCurrentMonth()];
+  const [a,b] = await Promise.all([
+    sb.from('town_monthly_orders').select('month').order('month',{ascending:false}).limit(1000),
+    sb.from('town_credit_terms').select('month').order('month',{ascending:false}).limit(1000)
+  ]);
+  const set = new Set([osCurrentMonth()]);
+  [a,b].forEach(res=> (res.data||[]).forEach(r=>{ if(r.month) set.add(r.month); }));
+  return [...set].sort().reverse();
+}
+async function computeOrderStatus(month, towns){
+  const [ordersRes, creditRes, realRec, months] = await Promise.all([
+    sb.from('town_monthly_orders').select('*').eq('month', month),
+    sb.from('town_credit_terms').select('*').eq('month', month),
+    fetchLatestReceivableAtDil(),
+    fetchOsMonths()
+  ]);
+  if(ordersRes.error) throw new Error(ordersRes.error.message);
+  if(creditRes.error) throw new Error(creditRes.error.message);
+  const useReal = realRec.map !== null; // same rule as the Investment Tracker: real upload if one exists, else aging buckets
+  const overdueMap = useReal ? {} : await fetchOverdueMap(null);
+  const orders = {}; let asOf = null;
+  (ordersRes.data||[]).forEach(r=>{
+    orders[r.town] = {order:Number(r.order_value)||0, sales:Number(r.net_sales_value)||0};
+    if(!asOf || r.as_of_date > asOf) asOf = r.as_of_date;
+  });
+  const credit = {};
+  (creditRes.data||[]).forEach(r=> credit[r.town] = {terms:r.credit_terms||'', cod:(r.cod_days==null ? null : Number(r.cod_days))});
+  const hasOrders = (ordersRes.data||[]).length > 0;
+  const hasCredit = (creditRes.data||[]).length > 0;
+  const rows = towns.map(t=>{
+    const o = orders[t] || {order:0, sales:0};
+    const c = credit[t] || null;
+    let receivable;
+    if(useReal) receivable = realRec.map[t] || 0;
+    else { const od = overdueMap[t] || {}; receivable = (od.due2||0)+(od.due5||0)+(od.due10||0)+(od.amount||0); }
+    const received = hasOrders ? (o.order > 0) : null; // null = nothing uploaded for this month yet
+    return {
+      town:t, rsmId:(TOWN_TO_RSM[t.toLowerCase()]||{}).rsmId,
+      ordersReceived:received, orderValue:o.order, salesValue:o.sales,
+      creditTerms:c ? c.terms : null, codDays:c ? c.cod : null,
+      receivable, signal: osSignal(received, o.order, o.sales)
+    };
+  });
+  return {month, months, asOf, receivableAsOf:realRec.asOf, receivableIsReal:useReal, hasOrders, hasCredit, rows};
+}
+function setOsMonth(m){ state.osMonth = m; state.osData = null; render(); }
+// Shared loader for all three shells — guards against a slow fetch overwriting a screen the user has since left.
+async function loadOrderStatusView(body, gen, towns, buildGroups, title){
+  try{
+    const month = osSelectedMonth();
+    if(!state.osData || state.osData.month!==month) state.osData = await computeOrderStatus(month, towns);
+    if(gen===renderGen) body.innerHTML = renderOrderStatus(title, buildGroups(state.osData.rows));
+  }catch(e){
+    if(gen===renderGen) body.innerHTML = `<div class="err">Could not load Order Status: ${esc(e.message||String(e))}. <button class="link-btn" onclick="state.osData=null;render();">Retry</button></div>`;
+  }
+}
+function osPill(sig){
+  return `<span style="display:inline-block;padding:3px 10px;border-radius:12px;font-size:11.5px;font-weight:700;white-space:nowrap;background:${sig.bg};color:${sig.fg};">● ${esc(sig.label)}</span>`;
+}
+function renderOrderStatus(title, groups){
+  const d = state.osData;
+  const all = groups.flatMap(g=>g.rows);
+  const sum = (arr, k)=> arr.reduce((s,r)=>s+(r[k]||0), 0);
+  const withOrders = all.filter(r=>r.ordersReceived===true).length;
+  const noOrder = all.filter(r=>r.ordersReceived===false).length;
+  const monthOptions = d.months.map(m=>`<option value="${esc(m)}" ${m===d.month?'selected':''}>${esc(osMonthLabel(m))}</option>`).join('');
+  const receivableNote = d.receivableIsReal
+    ? `Receivable as of ${prettyDate(d.receivableAsOf)} (actual)`
+    : 'Receivable estimated from aging buckets';
+  const banners = [
+    !d.hasOrders ? `No order figures have been uploaded for ${osMonthLabel(d.month)} yet.` : '',
+    !d.hasCredit ? `Credit terms have not been uploaded for ${osMonthLabel(d.month)} yet.` : ''
+  ].filter(Boolean).map(t=>`<div class="err" style="margin-bottom:10px;">${esc(t)}</div>`).join('');
+  const multi = groups.length > 1;
+  const body = groups.map(g=>{
+    const gOrders = g.rows.filter(r=>r.ordersReceived===true).length;
+    const header = multi ? `<tr><td colspan="9" style="background:var(--panel-alt);font-weight:700;padding:10px 12px;">
+        ${esc(g.label)} <span style="font-weight:400;color:var(--muted);font-size:12px;">· ${g.rows.length} towns · ${gOrders} with orders · Order ${fmt(sum(g.rows,'orderValue'))} · Net Sales ${fmt(sum(g.rows,'salesValue'))} · Receivable ${fmt(sum(g.rows,'receivable'))}</span>
+      </td></tr>` : '';
+    const lines = g.rows.map((r,i)=>`<tr>
+        <td data-label="SR#">${i+1}</td>
+        <td data-label="Town"><b>${esc(r.town)}</b></td>
+        <td data-label="Orders Received">${r.ordersReceived===null ? '<span style="color:var(--muted);">—</span>' : (r.ordersReceived ? '<b style="color:#1E7E34;">Yes</b>' : '<b style="color:#C0392B;">No</b>')}</td>
+        <td class="num" data-label="Total Order Value (Rs)">${r.ordersReceived===null ? '—' : tvaFmtQty(r.orderValue)}</td>
+        <td class="num" data-label="Total Net Sales Value (Rs)">${r.ordersReceived===null ? '—' : tvaFmtQty(r.salesValue)}</td>
+        <td data-label="Credit Terms">${r.creditTerms ? esc(r.creditTerms) : '<span style="color:var(--muted);">—</span>'}</td>
+        <td class="num" data-label="Town COD Days">${r.codDays==null ? '<span style="color:var(--muted);">—</span>' : r.codDays}</td>
+        <td class="num" data-label="Total Receivable at DIL (Rs)">${tvaFmtQty(r.receivable)}</td>
+        <td data-label="Signal">${osPill(r.signal)}</td>
+      </tr>`).join('');
+    return header + lines;
+  }).join('');
+  return `
+  <div class="panel">
+    <h3>Order Status &amp; Credit Terms <span class="cnt">${esc(title)} · ${esc(osMonthLabel(d.month))} · ${d.asOf?'orders as of '+prettyDate(d.asOf):'orders not uploaded yet'} · ${esc(receivableNote)}</span></h3>
+    <div class="row-flex" style="margin-bottom:12px;">
+      <div class="field" style="max-width:200px;">
+        <label>Month</label>
+        <select onchange="setOsMonth(this.value)">${monthOptions}</select>
+      </div>
+    </div>
+    ${banners}
+    <div class="cards-row">
+      <div class="stat-card"><div class="stat-label">Orders Received</div><div class="stat-value">${withOrders} of ${all.length}</div><div class="stat-sub">${d.hasOrders ? noOrder+' town'+(noOrder===1?'':'s')+' yet to order' : 'awaiting upload'}</div></div>
+      <div class="stat-card"><div class="stat-label">Total Order Value</div><div class="stat-value">${fmt(sum(all,'orderValue'))}</div></div>
+      <div class="stat-card"><div class="stat-label">Total Net Sales Value</div><div class="stat-value">${fmt(sum(all,'salesValue'))}</div></div>
+      <div class="stat-card"><div class="stat-label">Total Receivable at DIL</div><div class="stat-value">${fmt(sum(all,'receivable'))}</div></div>
+    </div>
+    <p style="font-size:12px;color:var(--muted);margin:12px 0 0;">
+      <b>Signal</b> — ${osPill(osSignal(false,0,0))} nothing ordered this month · ${osPill(osSignal(true,1,0))} ordered, nothing invoiced yet · ${osPill(osSignal(true,2,1))} invoicing under way (share of order value invoiced)
+    </p>
+    <table class="responsive-table" style="margin-top:14px;">
+      <thead><tr>
+        <th>SR#</th><th>Town</th><th>Orders Received</th><th class="num">Total Order Value (Rs)</th><th class="num">Total Net Sales Value (Rs)</th>
+        <th>Credit Terms</th><th class="num">Town COD Days</th><th class="num">Total Receivable at DIL (Rs)</th><th>Signal</th>
+      </tr></thead>
+      <tbody>${body}</tbody>
+      <tfoot><tr style="font-weight:700;background:var(--panel-alt);">
+        <td></td><td>Total</td><td>${withOrders} of ${all.length}</td>
+        <td class="num">${tvaFmtQty(sum(all,'orderValue'))}</td><td class="num">${tvaFmtQty(sum(all,'salesValue'))}</td>
+        <td></td><td></td><td class="num">${tvaFmtQty(sum(all,'receivable'))}</td><td></td>
+      </tr></tfoot>
+    </table>
+  </div>`;
+}
+
+/* ---- Admin: uploads ---- */
+function renderOrderStatusUploadPanel(){
+  return `
+  <div class="panel">
+    <h3>Credit Terms — Monthly Upload <span class="cnt">Excel: Towns, Credit Days, Town COD Days</span></h3>
+    <p style="font-size:12.5px;color:var(--muted);">Upload once per month, for the month the terms apply to. Re-uploading the same month replaces it. If your file covers a whole quarter, upload it again for each month in that quarter.</p>
+    <div class="row-flex" style="margin-bottom:10px;">
+      <div class="field"><label>Month</label><input type="month" id="csMonth" value="${osCurrentMonth()}"></div>
+    </div>
+    <input type="file" accept=".csv,.xlsx,.xls" onchange="handleCreditTermsUpload(this.files[0])">
+    <div id="csUploadStatus" style="margin-top:10px;"></div>
+  </div>
+  <div class="panel">
+    <h3>Orders &amp; Net Sales — Daily Upload <span class="cnt">CSV/Excel: Town, Net Order Value, Net Sales Value (per customer is fine)</span></h3>
+    <p style="font-size:12.5px;color:var(--muted);">Month-to-date figures. Customers in the same town are added together. Each upload replaces everything previously uploaded for that month; towns not in the file show as "No order".</p>
+    <div class="row-flex" style="margin-bottom:10px;">
+      <div class="field"><label>Month</label><input type="month" id="osUpMonth" value="${osCurrentMonth()}"></div>
+      <div class="field"><label>As of Date</label><input type="date" id="osUpDate" value="${todayStr()}"></div>
+    </div>
+    <input type="file" accept=".csv,.xlsx,.xls" onchange="handleOrderStatusUpload(this.files[0])">
+    <div id="osUploadStatus" style="margin-top:10px;"></div>
+  </div>`;
+}
+async function handleCreditTermsUpload(file){
+  if(!file) return;
+  const month = document.getElementById('csMonth').value;
+  const statusEl = document.getElementById('csUploadStatus');
+  if(!month){ statusEl.innerHTML = '<div class="err">Pick the month these credit terms apply to.</div>'; return; }
+  statusEl.innerHTML = '<div class="loading">Processing…</div>';
+  try{
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, {type:'array'});
+    // The workbook may hold other sheets — use the first one that has a Town column and a Credit column.
+    let grid=null, headerRow=-1, sheetUsed=null;
+    for(const sn of wb.SheetNames){
+      const g = XLSX.utils.sheet_to_json(wb.Sheets[sn], {header:1, raw:true, defval:null});
+      for(let r=0; r<Math.min(g.length,15); r++){
+        const low = (g[r]||[]).map(c=> c==null ? '' : String(c).trim().toLowerCase());
+        if(low.some(c=>c==='town'||c==='towns') && low.some(c=>c.includes('credit'))){ grid=g; headerRow=r; sheetUsed=sn; break; }
+      }
+      if(grid) break;
+    }
+    if(!grid){ statusEl.innerHTML = '<div class="err">Could not find a sheet with a "Towns" column and a credit-days column.</div>'; return; }
+    const hdr = grid[headerRow].map(c=> c==null ? '' : String(c).trim().toLowerCase());
+    const townCol = hdr.findIndex(c=>c==='town'||c==='towns');
+    const creditCol = hdr.findIndex(c=>c.includes('credit'));
+    const codCol = hdr.findIndex(c=>c.includes('cod'));
+    const byTown = {}; const unmatched = [];
+    for(let r=headerRow+1; r<grid.length; r++){
+      const row = grid[r]; if(!row || row[townCol]==null) continue;
+      const raw = String(row[townCol]).trim(); if(!raw) continue;
+      const town = tvaNormalizeTownPlain(raw);
+      if(!town){ unmatched.push(raw); continue; }
+      const terms = row[creditCol]==null ? '' : String(row[creditCol]).trim();
+      const cod = codCol>=0 && row[codCol]!=null && row[codCol]!=='' ? Number(row[codCol]) : null;
+      byTown[town] = {month, town, credit_terms:terms, cod_days:(cod==null||isNaN(cod)) ? null : cod};
+    }
+    const rows = Object.values(byTown);
+    if(!rows.length){ statusEl.innerHTML = '<div class="err">No usable rows found — check the Towns column.</div>'; return; }
+    const del = await sb.from('town_credit_terms').delete().eq('month', month);
+    if(del.error){ statusEl.innerHTML = `<div class="err">${esc(del.error.message)}</div>`; return; }
+    const {error} = await sb.from('town_credit_terms').upsert(rows, {onConflict:'month,town'});
+    if(error){ statusEl.innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    const missing = ALL_TOWNS_FLAT().filter(t=>!byTown[t]);
+    let html = `<div class="ok">Saved credit terms for ${rows.length} towns for ${esc(osMonthLabel(month))}${wb.SheetNames.length>1 ? ` (read sheet "${esc(sheetUsed)}")` : ''}.</div>`;
+    if(missing.length) html += `<div class="err" style="margin-top:10px;">${missing.length} of your towns have no credit terms in this file and will show "—": ${missing.map(esc).join(', ')}</div>`;
+    if(unmatched.length) html += `<div class="err" style="margin-top:10px;">${unmatched.length} town name(s) in the file weren't recognised and were skipped: ${unmatched.map(esc).join(', ')}</div>`;
+    statusEl.innerHTML = html;
+    state.osData = null;
+  }catch(e){
+    statusEl.innerHTML = `<div class="err">Could not process file: ${esc(e.message||String(e))}</div>`;
+  }
+}
+async function handleOrderStatusUpload(file){
+  if(!file) return;
+  const month = document.getElementById('osUpMonth').value;
+  const asOf = document.getElementById('osUpDate').value;
+  const statusEl = document.getElementById('osUploadStatus');
+  if(!month || !asOf){ statusEl.innerHTML = '<div class="err">Pick both the month and the as-of date.</div>'; return; }
+  statusEl.innerHTML = '<div class="loading">Processing…</div>';
+  try{
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, {type:'array'});
+    const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:null});
+    let headerRow=-1;
+    for(let r=0; r<Math.min(grid.length,10); r++){
+      const low = (grid[r]||[]).map(c=> c==null ? '' : String(c).trim().toLowerCase());
+      if(low.includes('town')){ headerRow=r; break; }
+    }
+    if(headerRow<0){ statusEl.innerHTML = '<div class="err">Could not find a "TOWN" column header.</div>'; return; }
+    const hdr = grid[headerRow].map(c=> c==null ? '' : String(c).trim().toLowerCase());
+    const townCol = hdr.indexOf('town');
+    const orderCol = hdr.findIndex(c=>c.includes('order') && c.includes('value'));
+    const salesCol = hdr.findIndex(c=>c.includes('sales') && c.includes('value'));
+    const custCol = hdr.findIndex(c=>c==='customer');
+    if(orderCol<0 || salesCol<0){ statusEl.innerHTML = `<div class="err">Could not find "Net Order Value" and "Net Sales Value" columns (found: ${esc(grid[headerRow].filter(Boolean).join(', '))}).</div>`; return; }
+    const byTown = {}; const unmatched = [];
+    let customers=0, totalOrder=0, totalSales=0;
+    for(let r=headerRow+1; r<grid.length; r++){
+      const row = grid[r]; if(!row || row[townCol]==null) continue;
+      customers++;
+      const ov = osNum(row[orderCol]), sv = osNum(row[salesCol]);
+      const town = tvaFindTownFromHeader(row[townCol]) || tvaNormalizeTownPlain(row[townCol]);
+      if(!town){ unmatched.push({name: custCol>=0 && row[custCol]!=null ? String(row[custCol]) : String(row[townCol]), town:String(row[townCol]), ov, sv}); continue; }
+      const d = byTown[town] || (byTown[town] = {month, town, order_value:0, net_sales_value:0, as_of_date:asOf});
+      d.order_value += ov; d.net_sales_value += sv;
+      totalOrder += ov; totalSales += sv;
+    }
+    const rows = Object.values(byTown);
+    if(!rows.length){ statusEl.innerHTML = '<div class="err">No usable rows found — check the TOWN column matches your defined towns.</div>'; return; }
+    const del = await sb.from('town_monthly_orders').delete().eq('month', month);
+    if(del.error){ statusEl.innerHTML = `<div class="err">${esc(del.error.message)}</div>`; return; }
+    const {error} = await sb.from('town_monthly_orders').upsert(rows, {onConflict:'month,town'});
+    if(error){ statusEl.innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    let html = `<div class="ok">Saved ${rows.length} towns for ${esc(osMonthLabel(month))}, as of ${prettyDate(asOf)} — ${customers} customer rows read. Net Order Rs ${Math.round(totalOrder).toLocaleString()} · Net Sales Rs ${Math.round(totalSales).toLocaleString()}.</div>`;
+    if(unmatched.length) html += `<div class="err" style="margin-top:10px;">${unmatched.length} row(s) are for towns outside your defined list and were left out (Net Order Rs ${Math.round(unmatched.reduce((s,u)=>s+u.ov,0)).toLocaleString()}):<br>${unmatched.map(u=>`${esc(u.name)} — ${esc(u.town)}`).join('<br>')}</div>`;
+    statusEl.innerHTML = html;
+    state.osData = null;
+  }catch(e){
+    statusEl.innerHTML = `<div class="err">Could not process file: ${esc(e.message||String(e))}</div>`;
+  }
+}
 
 /* ============================= INIT ============================= */
 restoreSession();
