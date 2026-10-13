@@ -1963,19 +1963,33 @@ async function fetchFamilyMeta(force){
   tvaCache.familyMeta = map;
   return map;
 }
+/* Every target/achievement entry is {q, v, qn}:
+     q  = total pcs
+     v  = sum of VALUES that were uploaded with the rows
+     qn = pcs on rows that had no uploaded value
+   Value shown = v + qn × list price. A row uploaded with a value never touches
+   price at all; only older rows with no value (e.g. Q1) fall back to the
+   previous qty × price estimate, so earlier quarters keep working. */
+function accRow(map, key, qty, value){
+  const m = map[key] || (map[key] = {q:0, v:0, qn:0});
+  const q = Number(qty)||0;
+  m.q += q;
+  if(value==null) m.qn += q; else m.v += Number(value)||0;
+}
+function accMerge(dst, src){ dst.q += src.q; dst.v += src.v; dst.qn += src.qn; }
 async function fetchQuarterlyTarget(quarter, town){
   if(!sb) return {};
   const {data, error} = await sb.from('quarterly_target').select('*').eq('quarter',quarter).eq('town',town);
   if(error){ console.error(error); return {}; }
   const map = {};
-  (data||[]).forEach(r=> map[r.family] = (map[r.family]||0) + Number(r.target_qty||0));
+  (data||[]).forEach(r=> accRow(map, r.family, r.target_qty, r.target_value));
   return map;
 }
 async function fetchQuarterlyTargetBulk(quarter, towns){
   if(!sb) return {};
   const data = await fetchAllPaged(()=> sb.from('quarterly_target').select('*').eq('quarter',quarter).in('town', towns).order('id'));
   const byTown = {};
-  data.forEach(r=>{ (byTown[r.town]=byTown[r.town]||{})[r.family] = (byTown[r.town][r.family]||0) + Number(r.target_qty||0); });
+  data.forEach(r=>{ accRow(byTown[r.town] || (byTown[r.town]={}), r.family, r.target_qty, r.target_value); });
   return byTown;
 }
 async function fetchAchievementQtyV2(month, metric, town){
@@ -1983,14 +1997,14 @@ async function fetchAchievementQtyV2(month, metric, town){
   const {data, error} = await sb.from('monthly_achievement_primary_v2').select('*').eq('month',month).eq('metric',metric).eq('town',town);
   if(error){ console.error(error); return {}; }
   const map = {};
-  (data||[]).forEach(r=> map[r.sku_code] = (map[r.sku_code]||0) + Number(r.qty||0));
+  (data||[]).forEach(r=> accRow(map, r.sku_code, r.qty, r.value));
   return map;
 }
 async function fetchAchievementQtyV2Bulk(month, metric, towns){
   if(!sb) return {};
   const data = await fetchAllPaged(()=> sb.from('monthly_achievement_primary_v2').select('*').eq('month',month).eq('metric',metric).in('town', towns).order('id'));
   const byTown = {};
-  data.forEach(r=>{ (byTown[r.town]=byTown[r.town]||{})[r.sku_code] = (byTown[r.town][r.sku_code]||0) + Number(r.qty||0); });
+  data.forEach(r=>{ accRow(byTown[r.town] || (byTown[r.town]={}), r.sku_code, r.qty, r.value); });
   return byTown;
 }
 /* Paginates past Supabase's 1000-row response cap — see earlier fix, same principle applies here. */
@@ -2081,7 +2095,7 @@ async function computeRollupCombined(quarter, towns){
   const targetSummed = {};
   towns.forEach(t=>{
     const tMap = targetByTown[t] || {};
-    Object.entries(tMap).forEach(([fam,val])=>{ targetSummed[fam] = (targetSummed[fam]||0) + val; });
+    Object.entries(tMap).forEach(([fam,rv])=>{ accMerge(targetSummed[fam] || (targetSummed[fam]={q:0,v:0,qn:0}), rv); });
   });
   // Sum achievement across all towns per month
   const ordersSummed = {}, salesSummed = {};
@@ -2090,8 +2104,8 @@ async function computeRollupCombined(quarter, towns){
     towns.forEach(t=>{
       const oMap = (ordersMaps[m]||{})[t] || {};
       const sMap = (salesMaps[m]||{})[t] || {};
-      Object.entries(oMap).forEach(([sku,val])=>{ ordersSummed[m][sku] = (ordersSummed[m][sku]||0) + val; });
-      Object.entries(sMap).forEach(([sku,val])=>{ salesSummed[m][sku] = (salesSummed[m][sku]||0) + val; });
+      Object.entries(oMap).forEach(([sku,rv])=>{ accMerge(ordersSummed[m][sku] || (ordersSummed[m][sku]={q:0,v:0,qn:0}), rv); });
+      Object.entries(sMap).forEach(([sku,rv])=>{ accMerge(salesSummed[m][sku] || (salesSummed[m][sku]={q:0,v:0,qn:0}), rv); });
     });
   });
   return buildRollupRows(hierarchy, familyMeta, {__combined__: targetSummed}, ordersSummed, salesSummed, activeMonths, '__combined__');
@@ -2106,22 +2120,27 @@ function buildRollupRows(hierarchy, familyMeta, targetByScope, ordersMaps, sales
     if(!seen.has(meta.family)){ seen.add(meta.family); familyOrder.push(meta.family); }
     (skusByFamily[meta.family] = skusByFamily[meta.family]||[]).push(sku);
   });
+  // A family can carry a target before any SKU has been added to it (a newly
+  // launched product). Still show it — with zero achievement — rather than
+  // silently dropping its target from the totals.
+  Object.entries(target).forEach(([fam, t])=>{
+    if(!seen.has(fam) && (t.q || t.v)){ seen.add(fam); familyOrder.push(fam); }
+  });
+  const sumSkus = (map, skus)=>{ const t = {q:0,v:0,qn:0}; skus.forEach(s=>{ const x = (map||{})[s]; if(x) accMerge(t, x); }); return t; };
+  const valueOf = (x, price)=> x.v + x.qn*price;
   return familyOrder.map(fam=>{
     const skus = skusByFamily[fam] || [];
     const meta = familyMeta[fam] || {category:fam, subtotalUom:'pcs', price:0, conversionFactor:null};
     const price = meta.price;
-    const targetQty = target[fam] || 0;
+    const t = target[fam] || {q:0,v:0,qn:0};
+    const targetQty = t.q;
+    const targetValue = valueOf(t, price);
     const monthData = activeMonths.map(m=>{
-      let orders=0, sales=0;
-      skus.forEach(sku=>{
-        orders += (ordersMaps[m]||{})[sku] || 0;
-        sales += (salesMaps[m]||{})[sku] || 0;
-      });
-      return {month:m, ordersQty:orders, ordersValue:orders*price, salesQty:sales, salesValue:sales*price};
+      const o = sumSkus(ordersMaps[m], skus), sl = sumSkus(salesMaps[m], skus);
+      return {month:m, ordersQty:o.q, ordersValue:valueOf(o,price), salesQty:sl.q, salesValue:valueOf(sl,price)};
     });
     const totalSalesQty = monthData.reduce((s,md)=>s+md.salesQty,0);
-    const totalSalesValue = totalSalesQty*price;
-    const targetValue = targetQty*price;
+    const totalSalesValue = monthData.reduce((s,md)=>s+md.salesValue,0);
     const varPct = targetQty !== 0 ? (totalSalesQty - targetQty) / targetQty : null;
     return {
       family: fam, category: meta.category, subtotalUom: meta.subtotalUom,
@@ -2679,12 +2698,14 @@ function renderTvaTargetUploadPanel(){
       </div>
     </div>
     <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px;">
-      Upload the Annual Target Allocation workbook exactly as exported — one sheet per town, Item Code + Item Description + monthly Pcs columns + a "Q{N} 20XX-YY" quarterly total column. The item code clubs into whichever family it belongs to in the hierarchy.
+      Two formats are accepted, detected automatically.<br>
+      <b>1. Flat target file (CSV or Excel)</b> — one row per town + family with the columns <code>quarter, town, family, category, target_qty, target_value</code> (qty in pcs, value in Rs). Re-uploading replaces that quarter's targets for the towns in the file only. A family that doesn't exist yet is created automatically under the category given in the file.<br>
+      <b>2. Annual Target Allocation workbook</b> exactly as exported — one sheet per town, Item Code + Item Description + monthly Pcs columns + a "Q{N} 20XX-YY" quarterly total column (quantity only; no values).
     </p>
     <label class="upload-box" for="tvaTargetFile">
       <div style="font-size:28px;margin-bottom:8px;">⬆</div>
-      <div style="font-weight:600;">Click to choose the .xlsx file</div>
-      <input id="tvaTargetFile" type="file" accept=".xlsx,.xls" onchange="handleTvaTargetFileUpload(this.files[0])">
+      <div style="font-weight:600;">Click to choose the target file (.csv or .xlsx)</div>
+      <input id="tvaTargetFile" type="file" accept=".xlsx,.xls,.csv" onchange="handleTvaTargetFileUpload(this.files[0])">
     </label>
     <div id="tvaTargetUploadStatus"></div>
     ${result && result.kind==='target' ? renderTvaUploadResultBox(result) : ''}
@@ -2692,10 +2713,75 @@ function renderTvaTargetUploadPanel(){
 }
 function renderTvaUploadResultBox(r){
   if(!r.ok) return `<div class="err" style="margin-top:12px;">${esc(r.error)}</div>`;
+  const where = r.towns ? ` across ${r.towns} town(s)` : (r.sheets ? ` across ${r.sheets} town sheet(s)` : '');
   return `<div style="margin-top:12px;padding:12px 14px;border-radius:8px;background:var(--green-bg);font-size:12.5px;">
-    <b>${r.count} row(s) updated${r.sheets?` across ${r.sheets} town sheet(s)`:''}.</b>
-    ${r.unmatched && r.unmatched.length ? `<div style="margin-top:6px;color:var(--amber);">${r.unmatched.length} item(s) skipped (not found in hierarchy or sheet not recognized):<br>${r.unmatched.slice(0,20).map(esc).join('<br>')}${r.unmatched.length>20?`<br>…and ${r.unmatched.length-20} more`:''}</div>` : ''}
+    <b>${r.count} row(s) updated${where}.</b>
+    ${r.totalQty!=null ? `<div style="margin-top:6px;">Total ${r.kind==='target'?'target':'quantity'}: <b>${Math.round(r.totalQty).toLocaleString()} pcs</b>${r.totalValue!=null ? ` · Value: <b>Rs ${Math.round(r.totalValue).toLocaleString()}</b>` : ''} <span style="color:var(--muted);">— tick these against your source file</span></div>` : ''}
+    ${r.valueIncluded===false ? `<div style="margin-top:6px;color:var(--amber);">No value column was found in this file, so the Value view uses the older price-based estimate for these rows.</div>` : ''}
+    ${r.newFamilies && r.newFamilies.length ? `<div style="margin-top:6px;">${r.newFamilies.length} new famil${r.newFamilies.length===1?'y':'ies'} created (no SKUs yet — add them via Hierarchy Update when launched):<br>${r.newFamilies.map(esc).join(', ')}</div>` : ''}
+    ${r.unmatched && r.unmatched.length ? `<div style="margin-top:6px;color:var(--amber);">${r.unmatched.length} ${esc(r.unmatchedLabel||'item(s) skipped (not found in hierarchy or sheet not recognized)')}:<br>${r.unmatched.slice(0,20).map(esc).join('<br>')}${r.unmatched.length>20?`<br>…and ${r.unmatched.length-20} more`:''}</div>` : ''}
   </div>`;
+}
+/* ---- Flat target file: quarter, town, family, [category], target_qty, [target_value] ---- */
+function tvaDetectFlatTarget(wb){
+  const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:null});
+  const hdr = (grid[0]||[]).map(c=> c==null ? '' : String(c).trim().toLowerCase());
+  if(hdr.includes('town') && hdr.includes('family') && hdr.some(c=>c==='target_qty'||c==='target qty')) return {grid, hdr};
+  return null;
+}
+async function tvaUploadFlatTarget(flat, defaultQuarter, statusEl){
+  const {grid, hdr} = flat;
+  const townCol = hdr.indexOf('town'), famCol = hdr.indexOf('family'), catCol = hdr.indexOf('category'), quarterCol = hdr.indexOf('quarter');
+  const qtyCol = hdr.findIndex(c=>c==='target_qty'||c==='target qty');
+  const valCol = hdr.findIndex(c=>c==='target_value'||c==='target value');
+  const agg = {}, unmatched = new Set(), famCats = {}, quarters = new Set();
+  for(let r=1; r<grid.length; r++){
+    const row = grid[r]; if(!row || row[townCol]==null || row[famCol]==null) continue;
+    const quarter = quarterCol>=0 && row[quarterCol]!=null && String(row[quarterCol]).trim() ? String(row[quarterCol]).trim() : defaultQuarter;
+    if(!QUARTER_MONTHS[quarter]){ statusEl.innerHTML = `<div class="err">Row ${r+1}: quarter "${esc(quarter)}" is not one of ${TVA_QUARTER_OPTIONS.join(', ')}.</div>`; return; }
+    const town = tvaNormalizeTownPlain(row[townCol]);
+    if(!town){ unmatched.add(String(row[townCol])); continue; }
+    const family = String(row[famCol]).trim();
+    const qty = osNum(row[qtyCol]), val = valCol>=0 ? osNum(row[valCol]) : null;
+    if(!family || (qty===0 && !val)) continue;
+    quarters.add(quarter);
+    const key = `${quarter}|${town}|${family}`;
+    const d = agg[key] || (agg[key] = valCol>=0 ? {quarter, town, family, target_qty:0, target_value:0} : {quarter, town, family, target_qty:0});
+    d.target_qty += qty; if(valCol>=0) d.target_value += val;
+    if(catCol>=0 && row[catCol]!=null && String(row[catCol]).trim()) famCats[family] = String(row[catCol]).trim();
+  }
+  const rows = Object.values(agg);
+  if(!rows.length){ statusEl.innerHTML = '<div class="err">Recognised this as a flat target file but found no usable rows — check the town and family columns.</div>'; return; }
+
+  // Register families that don't exist yet (new products), so their target shows up instead of being lost.
+  const meta = await fetchFamilyMeta(true);
+  const newFams = [...new Set(rows.map(r=>r.family))].filter(f=>!meta[f]);
+  if(newFams.length){
+    const uomByCategory = {};
+    Object.values(meta).forEach(m=>{ if(m.category && !uomByCategory[m.category]) uomByCategory[m.category] = m.subtotalUom || 'pcs'; });
+    const famRows = newFams.map(f=>{ const cat = famCats[f] || f; return {family:f, category:cat, subtotal_uom: uomByCategory[cat] || 'pcs', price:0, price_needs_review:false}; });
+    const {error} = await sb.from('family_category').upsert(famRows, {onConflict:'family', ignoreDuplicates:true});
+    if(error){ statusEl.innerHTML = `<div class="err">Could not register new families: ${esc(error.message)}</div>`; return; }
+    tvaCache.familyMeta = null; state.tvaFamilyMetaList = null;
+  }
+
+  // Replace, per quarter, the existing rows for the towns that are in this file.
+  for(const q of quarters){
+    const towns = [...new Set(rows.filter(r=>r.quarter===q).map(r=>r.town))];
+    const {error} = await sb.from('quarterly_target').delete().eq('quarter', q).in('town', towns);
+    if(error){ statusEl.innerHTML = `<div class="err">Could not clear old targets before uploading: ${esc(error.message)}</div>`; return; }
+  }
+  for(let i=0; i<rows.length; i+=1000){
+    const chunk = rows.slice(i, i+1000);
+    const {error} = await sb.from('quarterly_target').upsert(chunk, {onConflict:'quarter,town,family'});
+    if(error){ statusEl.innerHTML = `<div class="err">Rows ${i+1}-${i+chunk.length}: ${esc(error.message)} — safe to re-upload the same file.</div>`; return; }
+  }
+  state.tvaRows = null; state.tvaNationalRows = null;
+  state.tvaUploadResult = {kind:'target', ok:true, count:rows.length, towns:new Set(rows.map(r=>r.town)).size,
+    totalQty: rows.reduce((t,r)=>t+r.target_qty,0), totalValue: valCol>=0 ? rows.reduce((t,r)=>t+r.target_value,0) : null, valueIncluded: valCol>=0,
+    newFamilies:newFams, unmatched:[...unmatched], unmatchedLabel:'town name(s) not recognised and skipped'};
+  statusEl.innerHTML = '';
+  render();
 }
 async function handleTvaTargetFileUpload(file){
   if(!file) return;
@@ -2705,6 +2791,8 @@ async function handleTvaTargetFileUpload(file){
   try{
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, {type:'array'});
+    const flat = tvaDetectFlatTarget(wb);
+    if(flat){ await tvaUploadFlatTarget(flat, quarter, statusEl); return; }
     const hierarchy = await fetchProductHierarchyV4();
     const rows = [];
     const unmatched = [];
@@ -2784,7 +2872,7 @@ function renderTvaAchievementUploadPanel(){
       </div>
     </div>
     <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px;">
-      Upload one file per month + metric combination. Two formats are auto-detected: your ERP's "wide" BI export (SKU rows × Town columns), or a "flat" export from Oracle Analytics (one row per Town + SKU Code, with a Net Order/Net Sales Qty column) — export by Town and Item ID with a Net Order Qty or Net Sales Qty measure, matching whichever Metric you pick below.
+      Upload one file per month + metric combination. Two formats are auto-detected: your ERP's "wide" BI export (SKU rows × Town columns, quantity only), or a "flat" export from Oracle Analytics — one row per Town + Item ID with the <b>Net Order Qty(Pcs)</b> or <b>Net Sales Qty(Pcs)</b> column matching the Metric you pick, plus the matching <b>Net Order Value</b> / <b>Net Sales Value</b> column. When the Value column is present it is saved with each row and the Value view uses it directly; no price is applied. After uploading, the totals are shown so you can tick them against your source file.
     </p>
     <label class="upload-box" for="tvaAchFile">
       <div style="font-size:28px;margin-bottom:8px;">⬆</div>
@@ -2864,6 +2952,7 @@ async function handleTvaAchievementFileUpload(file){
     const isFlatFormat = firstRow.some(c=>c==='town') && firstRow.some(c=>c==='sku code' || c==='item_id' || c==='item id');
 
     let rows = [];
+    let valueIncluded = false; // did this file carry a Net Order/Net Sales Value column?
     if(isFlatFormat){
       const townCol = firstRow.indexOf('town');
       const skuCol = firstRow.findIndex(c=>c==='sku code' || c==='item_id' || c==='item id');
@@ -2876,6 +2965,10 @@ async function handleTvaAchievementFileUpload(file){
       const wantOrders = metric==='orders';
       const metricWord = wantOrders ? 'order' : 'sale';
       const qtyCol = firstRow.findIndex(c=> c.includes('qty') && c.includes(metricWord) && c.includes('pcs'));
+      // Value (Rs) is optional: when present it is stored with each row and used
+      // by the Value view directly — no price multiplication.
+      const valCol = firstRow.findIndex(c=> c.includes('value') && c.includes(metricWord));
+      valueIncluded = valCol>=0;
       const unitsColPresent = firstRow.some(c=> c.includes('qty') && c.includes(metricWord) && c.includes('unit'));
       if(qtyCol<0 && unitsColPresent){
         statusEl.innerHTML = `<div class="err">This file has a "Net ${wantOrders?'Order':'Sales'} Qty(Units)" column, not "...Qty(Pcs)". Units are pack counts, not individual pieces — uploading this would silently store the wrong quantities. Please re-export from Oracle Analytics using the "Net ${wantOrders?'Order':'Sales'} Qty(Pcs)" measure instead.</div>`;
@@ -2889,8 +2982,10 @@ async function handleTvaAchievementFileUpload(file){
         const row = grid[r]; if(!row) continue;
         const townRaw = row[townCol];
         const skuRaw = row[skuCol];
-        const qty = row[qtyCol];
-        if(townRaw==null || skuRaw==null || qty==null || qty===0) continue;
+        const qty = osNum(row[qtyCol]);
+        const val = valCol>=0 ? osNum(row[valCol]) : null;
+        if(townRaw==null || skuRaw==null) continue;
+        if(qty===0 && !val) continue; // nothing to store (a zero-qty row with a non-zero value is kept)
         const town = tvaFindTownFromHeader(townRaw); // same alias/parsing logic as the wide format's town headers
         if(!town) continue; // town not in your 63 — correctly excluded, not an error
         // Pad to 9 digits — the CSV/XLSX parser can silently read a leading-zero
@@ -2900,7 +2995,7 @@ async function handleTvaAchievementFileUpload(file){
         // parser interpreted the cell.
         const code = String(skuRaw).trim().padStart(9,'0');
         if(!/^\d{6,}$/.test(code)) continue;
-        rows.push({month, metric, town, sku_code:code, qty:Number(qty)});
+        rows.push(valCol>=0 ? {month, metric, town, sku_code:code, qty, value:val} : {month, metric, town, sku_code:code, qty});
       }
       if(!rows.length){
         statusEl.innerHTML = '<div class="err">Recognized this as a flat export, but found zero usable rows — check the Town and SKU Code columns have real values, and that Month/Metric above match what you filtered to when exporting.</div>';
@@ -2946,7 +3041,7 @@ async function handleTvaAchievementFileUpload(file){
     const dedup = {};
     rows.forEach(r=>{
       const key = `${r.month}|${r.metric}|${r.town}|${r.sku_code}`;
-      if(dedup[key]) dedup[key].qty += r.qty;
+      if(dedup[key]){ dedup[key].qty += r.qty; if(r.value!=null) dedup[key].value = (dedup[key].value||0) + r.value; }
       else dedup[key] = {...r};
     });
     const finalRows = Object.values(dedup);
@@ -2974,7 +3069,7 @@ async function handleTvaAchievementFileUpload(file){
       statusEl.innerHTML = `<div class="err">${succeeded} of ${finalRows.length} rows saved. ${chunkErrors.length} chunk(s) failed — safe to re-upload the same file, already-saved rows just get overwritten with the same values.<br>${chunkErrors.map(esc).join('<br>')}</div>`;
       return;
     }
-    state.tvaUploadResult = {kind:'achievement', ok:true, count:succeeded};
+    state.tvaUploadResult = {kind:'achievement', ok:true, count:succeeded, totalQty:finalRows.reduce((t,r)=>t+r.qty,0), totalValue: valueIncluded ? finalRows.reduce((t,r)=>t+(r.value||0),0) : null, valueIncluded};
     statusEl.innerHTML = '';
     render();
   }catch(e){
@@ -3393,6 +3488,20 @@ function osNum(v){
   const n = Number(s);
   return isNaN(n) ? 0 : n;
 }
+function osParseMonth(v){
+  if(v==null || v==='') return null;
+  if(typeof v==='number'){ // Excel date serial
+    if(v>30000 && v<80000){ const d = new Date(Math.round((v-25569)*86400*1000)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}`; }
+    return null;
+  }
+  const t = String(v).trim();
+  let m = /^(\d{4})[-\/](\d{1,2})/.exec(t);
+  if(m && +m[2]>=1 && +m[2]<=12) return `${m[1]}-${String(+m[2]).padStart(2,'0')}`;
+  const names = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  m = /^([A-Za-z]{3})[A-Za-z]*[-\s,.']*(\d{2}|\d{4})$/.exec(t);
+  if(m){ const i = names.indexOf(m[1].toLowerCase()); if(i>=0){ const y = m[2].length===2 ? 2000+Number(m[2]) : Number(m[2]); return `${y}-${String(i+1).padStart(2,'0')}`; } }
+  return null;
+}
 // Signal is deliberately threshold-free: it only reflects what has actually happened.
 function osSignal(received, order, sales){
   if(received===null) return {key:'nodata',  label:'No data',           fg:'#736F60', bg:'#EFEEE9'};
@@ -3403,23 +3512,28 @@ function osSignal(received, order, sales){
 }
 async function fetchOsMonths(){
   if(!sb) return [osCurrentMonth()];
-  const [a,b] = await Promise.all([
+  const [a,b,c] = await Promise.all([
     sb.from('town_monthly_orders').select('month').order('month',{ascending:false}).limit(1000),
-    sb.from('town_credit_terms').select('month').order('month',{ascending:false}).limit(1000)
+    sb.from('town_credit_terms').select('month').order('month',{ascending:false}).limit(1000),
+    sb.from('town_target_value').select('month').order('month',{ascending:false}).limit(1000)
   ]);
   const set = new Set([osCurrentMonth()]);
-  [a,b].forEach(res=> (res.data||[]).forEach(r=>{ if(r.month) set.add(r.month); }));
+  [a,b,c].forEach(res=> (res.data||[]).forEach(r=>{ if(r.month) set.add(r.month); }));
   return [...set].sort().reverse();
 }
 async function computeOrderStatus(month, towns){
-  const [ordersRes, creditRes, realRec, months] = await Promise.all([
+  const [ordersRes, creditRes, targetRes, realRec, months] = await Promise.all([
     sb.from('town_monthly_orders').select('*').eq('month', month),
     sb.from('town_credit_terms').select('*').eq('month', month),
+    sb.from('town_target_value').select('*').eq('month', month),
     fetchLatestReceivableAtDil(),
     fetchOsMonths()
   ]);
   if(ordersRes.error) throw new Error(ordersRes.error.message);
   if(creditRes.error) throw new Error(creditRes.error.message);
+  // Target values arrived later than the rest of this report: if their table isn't set up yet,
+  // keep the report working and say so, rather than failing the whole screen.
+  const targetsReady = !targetRes.error;
   const useReal = realRec.map !== null; // same rule as the Investment Tracker: real upload if one exists, else aging buckets
   const overdueMap = useReal ? {} : await fetchOverdueMap(null);
   const orders = {}; let asOf = null;
@@ -3429,6 +3543,9 @@ async function computeOrderStatus(month, towns){
   });
   const credit = {};
   (creditRes.data||[]).forEach(r=> credit[r.town] = {terms:r.credit_terms||'', cod:(r.cod_days==null ? null : Number(r.cod_days))});
+  const targets = {};
+  if(targetsReady) (targetRes.data||[]).forEach(r=> targets[r.town] = Number(r.target_value)||0);
+  const hasTargets = targetsReady && (targetRes.data||[]).length > 0;
   const hasOrders = (ordersRes.data||[]).length > 0;
   const hasCredit = (creditRes.data||[]).length > 0;
   const rows = towns.map(t=>{
@@ -3441,11 +3558,12 @@ async function computeOrderStatus(month, towns){
     return {
       town:t, rsmId:(TOWN_TO_RSM[t.toLowerCase()]||{}).rsmId,
       ordersReceived:received, orderValue:o.order, salesValue:o.sales,
+      targetValue: (hasTargets && targets[t]!=null) ? targets[t] : null,
       creditTerms:c ? c.terms : null, codDays:c ? c.cod : null,
       receivable, signal: osSignal(received, o.order, o.sales)
     };
   });
-  return {month, months, asOf, receivableAsOf:realRec.asOf, receivableIsReal:useReal, hasOrders, hasCredit, rows};
+  return {month, months, asOf, receivableAsOf:realRec.asOf, receivableIsReal:useReal, hasOrders, hasCredit, hasTargets, targetsReady, rows};
 }
 function setOsMonth(m){ state.osMonth = m; state.osData = null; render(); }
 // Shared loader for all three shells — guards against a slow fetch overwriting a screen the user has since left.
@@ -3473,18 +3591,22 @@ function renderOrderStatus(title, groups){
     : 'Receivable estimated from aging buckets';
   const banners = [
     !d.hasOrders ? `No order figures have been uploaded for ${osMonthLabel(d.month)} yet.` : '',
-    !d.hasCredit ? `Credit terms have not been uploaded for ${osMonthLabel(d.month)} yet.` : ''
+    !d.hasCredit ? `Credit terms have not been uploaded for ${osMonthLabel(d.month)} yet.` : '',
+    !d.targetsReady ? `Target values are not available yet.` : (!d.hasTargets ? `Target values have not been uploaded for ${osMonthLabel(d.month)} yet.` : '')
   ].filter(Boolean).map(t=>`<div class="err" style="margin-bottom:10px;">${esc(t)}</div>`).join('');
+  const totTarget = sum(all,'targetValue');
+  const orderedAgainstTarget = all.filter(r=>r.targetValue>0).reduce((t,r)=>t+r.orderValue, 0); // only towns that actually have a target, so a town without one can't inflate the %
   const multi = groups.length > 1;
   const body = groups.map(g=>{
     const gOrders = g.rows.filter(r=>r.ordersReceived===true).length;
-    const header = multi ? `<tr><td colspan="9" style="background:var(--panel-alt);font-weight:700;padding:10px 12px;">
-        ${esc(g.label)} <span style="font-weight:400;color:var(--muted);font-size:12px;">· ${g.rows.length} towns · ${gOrders} with orders · Order ${fmt(sum(g.rows,'orderValue'))} · Net Sales ${fmt(sum(g.rows,'salesValue'))} · Receivable ${fmt(sum(g.rows,'receivable'))}</span>
+    const header = multi ? `<tr><td colspan="10" style="background:var(--panel-alt);font-weight:700;padding:10px 12px;">
+        ${esc(g.label)} <span style="font-weight:400;color:var(--muted);font-size:12px;">· ${g.rows.length} towns · ${gOrders} with orders${d.hasTargets ? ` · Target ${fmt(sum(g.rows,'targetValue'))}` : ''} · Order ${fmt(sum(g.rows,'orderValue'))} · Net Sales ${fmt(sum(g.rows,'salesValue'))} · Receivable ${fmt(sum(g.rows,'receivable'))}</span>
       </td></tr>` : '';
     const lines = g.rows.map((r,i)=>`<tr>
         <td data-label="SR#">${i+1}</td>
         <td data-label="Town"><b>${esc(r.town)}</b></td>
         <td data-label="Orders Received">${r.ordersReceived===null ? '<span style="color:var(--muted);">—</span>' : (r.ordersReceived ? '<b style="color:#1E7E34;">Yes</b>' : '<b style="color:#C0392B;">No</b>')}</td>
+        <td class="num" data-label="Target Value (Rs)">${r.targetValue==null ? '<span style="color:var(--muted);">—</span>' : tvaFmtQty(r.targetValue)}</td>
         <td class="num" data-label="Total Order Value (Rs)">${r.ordersReceived===null ? '—' : tvaFmtQty(r.orderValue)}</td>
         <td class="num" data-label="Total Net Sales Value (Rs)">${r.ordersReceived===null ? '—' : tvaFmtQty(r.salesValue)}</td>
         <td data-label="Credit Terms">${r.creditTerms ? esc(r.creditTerms) : '<span style="color:var(--muted);">—</span>'}</td>
@@ -3506,6 +3628,7 @@ function renderOrderStatus(title, groups){
     ${banners}
     <div class="cards-row">
       <div class="stat-card"><div class="stat-label">Orders Received</div><div class="stat-value">${withOrders} of ${all.length}</div><div class="stat-sub">${d.hasOrders ? noOrder+' town'+(noOrder===1?'':'s')+' yet to order' : 'awaiting upload'}</div></div>
+      <div class="stat-card"><div class="stat-label">Target Value</div><div class="stat-value">${d.hasTargets ? fmt(totTarget) : '—'}</div><div class="stat-sub">${d.hasTargets && totTarget>0 ? Math.round(orderedAgainstTarget/totTarget*100)+'% of target ordered' : (d.hasTargets ? '' : 'awaiting upload')}</div></div>
       <div class="stat-card"><div class="stat-label">Total Order Value</div><div class="stat-value">${fmt(sum(all,'orderValue'))}</div></div>
       <div class="stat-card"><div class="stat-label">Total Net Sales Value</div><div class="stat-value">${fmt(sum(all,'salesValue'))}</div></div>
       <div class="stat-card"><div class="stat-label">Total Receivable at DIL</div><div class="stat-value">${fmt(sum(all,'receivable'))}</div></div>
@@ -3515,12 +3638,13 @@ function renderOrderStatus(title, groups){
     </p>
     <table class="responsive-table" style="margin-top:14px;">
       <thead><tr>
-        <th>SR#</th><th>Town</th><th>Orders Received</th><th class="num">Total Order Value (Rs)</th><th class="num">Total Net Sales Value (Rs)</th>
+        <th>SR#</th><th>Town</th><th>Orders Received</th><th class="num">Target Value (Rs)</th><th class="num">Total Order Value (Rs)</th><th class="num">Total Net Sales Value (Rs)</th>
         <th>Credit Terms</th><th class="num">Town COD Days</th><th class="num">Total Receivable at DIL (Rs)</th><th>Signal</th>
       </tr></thead>
       <tbody>${body}</tbody>
       <tfoot><tr style="font-weight:700;background:var(--panel-alt);">
         <td></td><td>Total</td><td>${withOrders} of ${all.length}</td>
+        <td class="num">${d.hasTargets ? tvaFmtQty(totTarget) : '—'}</td>
         <td class="num">${tvaFmtQty(sum(all,'orderValue'))}</td><td class="num">${tvaFmtQty(sum(all,'salesValue'))}</td>
         <td></td><td></td><td class="num">${tvaFmtQty(sum(all,'receivable'))}</td><td></td>
       </tr></tfoot>
@@ -3539,6 +3663,15 @@ function renderOrderStatusUploadPanel(){
     </div>
     <input type="file" accept=".csv,.xlsx,.xls" onchange="handleCreditTermsUpload(this.files[0])">
     <div id="csUploadStatus" style="margin-top:10px;"></div>
+  </div>
+  <div class="panel">
+    <h3>Target Value — Monthly Upload <span class="cnt">Excel/CSV: Town, Month, Target Value</span></h3>
+    <p style="font-size:12.5px;color:var(--muted);">One row per town per month, in Rs. The Month column (for example 2026-10) lets one file carry several months — every month in the file is replaced, other months are left alone. If your file has no Month column, the month chosen below is used.</p>
+    <div class="row-flex" style="margin-bottom:10px;">
+      <div class="field"><label>Month (used only if the file has no Month column)</label><input type="month" id="tvMonth" value="${osCurrentMonth()}"></div>
+    </div>
+    <input type="file" accept=".csv,.xlsx,.xls" onchange="handleTargetValueUpload(this.files[0])">
+    <div id="tvUploadStatus" style="margin-top:10px;"></div>
   </div>
   <div class="panel">
     <h3>Orders &amp; Net Sales — Daily Upload <span class="cnt">CSV/Excel: Town, Net Order Value, Net Sales Value (per customer is fine)</span></h3>
@@ -3595,6 +3728,60 @@ async function handleCreditTermsUpload(file){
     let html = `<div class="ok">Saved credit terms for ${rows.length} towns for ${esc(osMonthLabel(month))}${wb.SheetNames.length>1 ? ` (read sheet "${esc(sheetUsed)}")` : ''}.</div>`;
     if(missing.length) html += `<div class="err" style="margin-top:10px;">${missing.length} of your towns have no credit terms in this file and will show "—": ${missing.map(esc).join(', ')}</div>`;
     if(unmatched.length) html += `<div class="err" style="margin-top:10px;">${unmatched.length} town name(s) in the file weren't recognised and were skipped: ${unmatched.map(esc).join(', ')}</div>`;
+    statusEl.innerHTML = html;
+    state.osData = null;
+  }catch(e){
+    statusEl.innerHTML = `<div class="err">Could not process file: ${esc(e.message||String(e))}</div>`;
+  }
+}
+async function handleTargetValueUpload(file){
+  if(!file) return;
+  const fallbackMonth = document.getElementById('tvMonth').value;
+  const statusEl = document.getElementById('tvUploadStatus');
+  statusEl.innerHTML = '<div class="loading">Processing…</div>';
+  try{
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, {type:'array'});
+    // First sheet that has a Town column and a Target column (a workbook may also hold a review/check sheet).
+    let grid=null, headerRow=-1;
+    for(const sn of wb.SheetNames){
+      const g = XLSX.utils.sheet_to_json(wb.Sheets[sn], {header:1, raw:true, defval:null});
+      for(let r=0; r<Math.min(g.length,10); r++){
+        const low = (g[r]||[]).map(c=> c==null ? '' : String(c).trim().toLowerCase());
+        if(low.includes('town') && low.some(c=>c.includes('target'))){ grid=g; headerRow=r; break; }
+      }
+      if(grid) break;
+    }
+    if(!grid){ statusEl.innerHTML = '<div class="err">Could not find a sheet with a "Town" column and a "Target Value" column.</div>'; return; }
+    const hdr = grid[headerRow].map(c=> c==null ? '' : String(c).trim().toLowerCase());
+    const townCol = hdr.indexOf('town'), valCol = hdr.findIndex(c=>c.includes('target')), monthCol = hdr.indexOf('month');
+    if(monthCol<0 && !fallbackMonth){ statusEl.innerHTML = '<div class="err">This file has no Month column — pick the month above first.</div>'; return; }
+    const byKey = {}, unmatched = new Set(), badMonths = new Set();
+    for(let r=headerRow+1; r<grid.length; r++){
+      const row = grid[r]; if(!row || row[townCol]==null || row[valCol]==null) continue;
+      const town = tvaNormalizeTownPlain(row[townCol]);
+      if(!town){ unmatched.add(String(row[townCol])); continue; }
+      const month = monthCol>=0 ? osParseMonth(row[monthCol]) : fallbackMonth;
+      if(!month){ badMonths.add(String(row[monthCol])); continue; }
+      const key = month+'|'+town;
+      const d = byKey[key] || (byKey[key] = {month, town, target_value:0});
+      d.target_value += osNum(row[valCol]);
+    }
+    if(badMonths.size){ statusEl.innerHTML = `<div class="err">Nothing was saved — couldn't read the Month on some rows: ${[...badMonths].slice(0,8).map(esc).join(', ')}. Use a format like 2026-10 or Oct-26.</div>`; return; }
+    const rows = Object.values(byKey);
+    if(!rows.length){ statusEl.innerHTML = '<div class="err">No usable rows found — check the Town and Target Value columns.</div>'; return; }
+    const months = [...new Set(rows.map(r=>r.month))].sort();
+    for(const m of months){
+      const del = await sb.from('town_target_value').delete().eq('month', m);
+      if(del.error){ statusEl.innerHTML = `<div class="err">${esc(del.error.message)}</div>`; return; }
+    }
+    for(let i=0; i<rows.length; i+=1000){
+      const {error} = await sb.from('town_target_value').upsert(rows.slice(i,i+1000), {onConflict:'month,town'});
+      if(error){ statusEl.innerHTML = `<div class="err">${esc(error.message)}</div>`; return; }
+    }
+    const lines = months.map(m=>{ const r = rows.filter(x=>x.month===m); return `${esc(osMonthLabel(m))}: ${r.length} towns · Rs ${Math.round(r.reduce((t,x)=>t+x.target_value,0)).toLocaleString()}`; });
+    let html = `<div class="ok">Saved target values.<br>${lines.join('<br>')}</div>`;
+    if(unmatched.size) html += `<div class="err" style="margin-top:10px;">${unmatched.size} town name(s) weren't recognised and were skipped: ${[...unmatched].map(esc).join(', ')}</div>`;
     statusEl.innerHTML = html;
     state.osData = null;
   }catch(e){
