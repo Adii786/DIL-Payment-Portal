@@ -3567,13 +3567,24 @@ async function computeOrderStatus(month, towns){
 }
 function setOsMonth(m){ state.osMonth = m; state.osData = null; render(); }
 // Shared loader for all three shells — guards against a slow fetch overwriting a screen the user has since left.
+function isNetworkErr(e){ return /failed to fetch|load failed|networkerror|network request failed|timeout|aborted/i.test((e&&e.message)||String(e||'')); }
 async function loadOrderStatusView(body, gen, towns, buildGroups, title){
   try{
     const month = osSelectedMonth();
-    if(!state.osData || state.osData.month!==month) state.osData = await computeOrderStatus(month, towns);
+    if(!state.osData || state.osData.month!==month){
+      // A flaky mobile connection often drops one request: retry quietly up to 2 times before giving up.
+      let lastErr = null;
+      for(let attempt=0; attempt<3; attempt++){
+        try{ state.osData = await computeOrderStatus(month, towns); lastErr = null; break; }
+        catch(e){ lastErr = e; if(!isNetworkErr(e)) break; await new Promise(r=>setTimeout(r, 900*(attempt+1))); if(gen!==renderGen) return; }
+      }
+      if(lastErr) throw lastErr;
+    }
     if(gen===renderGen) body.innerHTML = renderOrderStatus(title, buildGroups(state.osData.rows));
   }catch(e){
-    if(gen===renderGen) body.innerHTML = `<div class="err">Could not load Order Status: ${esc(e.message||String(e))}. <button class="link-btn" onclick="state.osData=null;render();">Retry</button></div>`;
+    const net = isNetworkErr(e);
+    const msg = net ? 'Could not reach the server. Please check your internet connection (try Wi-Fi or mobile data), then tap Retry.' : 'Could not load Order Status: '+esc(e.message||String(e));
+    if(gen===renderGen) body.innerHTML = `<div class="err">${msg} <button class="link-btn" onclick="state.osData=null;render();">Retry</button></div>`;
   }
 }
 function osPill(sig){
