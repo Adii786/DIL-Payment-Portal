@@ -12,10 +12,27 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>DIL — Daily Payment Plan Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://nqxljjrkafcjfxjpfcao.supabase.co" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<noscript><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet"></noscript>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="https://cdn.jsdelivr.net/npm/mammoth/mammoth.browser.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script>
+/* Excel/Word libraries are only needed on upload/download screens, so load them AFTER the page is
+   usable instead of blocking startup (they are ~1 MB combined and dominated load time on mobile). */
+function loadLib(url){
+  return new Promise((res,rej)=>{
+    const el=document.createElement('script'); el.src=url; el.async=true;
+    el.onload=()=>res(); el.onerror=()=>rej(new Error('Could not load a helper library. Check your connection and try again.'));
+    document.head.appendChild(el);
+  });
+}
+let _xlsxP=null, _mammothP=null;
+function ensureXlsx(){ if(typeof XLSX!=='undefined') return Promise.resolve(); return _xlsxP || (_xlsxP=loadLib('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js').catch(e=>{_xlsxP=null; throw e;})); }
+function ensureMammoth(){ if(typeof mammoth!=='undefined') return Promise.resolve(); return _mammothP || (_mammothP=loadLib('https://cdn.jsdelivr.net/npm/mammoth/mammoth.browser.min.js').catch(e=>{_mammothP=null; throw e;})); }
+window.addEventListener('load', ()=>{ setTimeout(()=>{ ensureXlsx().catch(()=>{}); }, 4000); });
+</script>
 <style>
   :root{
     --navy:#151515;
@@ -214,7 +231,13 @@ const SUPABASE_URL = 'https://nqxljjrkafcjfxjpfcao.supabase.co';       // e.g. h
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5xeGxqanJrYWZjamZ4anBmY2FvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ3OTUzMTUsImV4cCI6MjEwMDM3MTMxNX0.IeF-JviusILsTdBMOGMwWpyrdTSLPdDHxn_TUdpbxoo';
 
 const SUPABASE_CONFIGURED = !SUPABASE_URL.includes('YOUR_') && !SUPABASE_ANON_KEY.includes('YOUR_');
-const sb = SUPABASE_CONFIGURED ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+function fetchWithTimeout(url, opts){
+  const ms = 30000, ctl = new AbortController();
+  const t = setTimeout(()=>ctl.abort(), ms);
+  if(opts && opts.signal) opts.signal.addEventListener('abort', ()=>ctl.abort());
+  return fetch(url, Object.assign({}, opts, {signal: ctl.signal})).finally(()=>clearTimeout(t));
+}
+const sb = SUPABASE_CONFIGURED ? supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {global:{fetch:fetchWithTimeout}}) : null;
 
 /* ============================= DATA MODEL ============================= */
 const TOWN_DATA = {
@@ -601,6 +624,7 @@ function aggregateInvoiceRows(invoiceRows, customerTownMap){
 
 async function parsePastDueDocx(file){
   const arrayBuffer = await file.arrayBuffer();
+  await ensureMammoth();
   const result = await mammoth.extractRawText({arrayBuffer});
   const lines = result.value.split('\n').map(l=>l.replace(/\r$/,''));
 
@@ -862,6 +886,7 @@ function stopRsmPolling(){
   if(rsmPollTimer){ clearInterval(rsmPollTimer); rsmPollTimer=null; }
 }
 async function pollRsmBody(){
+  if(document.hidden) return;
   if(!state.user || state.user.role!=='rsm') return;
   if(state.rsmView!=='today' || state.selectedTown) return; // don't disturb an open entry screen
   const body = document.getElementById('rsmBody');
@@ -1607,6 +1632,7 @@ function stopNsmPolling(){
   if(nsmPollTimer){ clearInterval(nsmPollTimer); nsmPollTimer=null; }
 }
 async function pollNsmBody(){
+  if(document.hidden) return;
   if(!state.user || (state.user.role!=='nsm' && state.user.role!=='admin')) return;
   if(state.nsmView==='upload' || state.nsmView==='achievement' || state.nsmView==='tvaupload' || state.nsmView==='investment' || state.nsmView==='invupload' || state.nsmView==='orderstatus' || state.nsmView==='osupload') return; // these tabs manage their own data — never let the daily/MTD poll overwrite them
   const body = document.getElementById('nsmBody');
@@ -1891,7 +1917,8 @@ function exportRsmSummaryExcel(){
 function downloadExcelSheet(rows, filename, sheetName){
   downloadExcelSheets([{rows, name: sheetName}], filename);
 }
-function downloadExcelSheets(sheets, filename){
+async function downloadExcelSheets(sheets, filename){
+  try{ await ensureXlsx(); }catch(e){ alert(e.message); return; }
   const wb = XLSX.utils.book_new();
   sheets.forEach(s=>{
     const ws = XLSX.utils.json_to_sheet(s.rows);
@@ -2790,6 +2817,7 @@ async function handleTvaTargetFileUpload(file){
   statusEl.innerHTML = '<div class="loading">Processing workbook…</div>';
   try{
     const buf = await file.arrayBuffer();
+    await ensureXlsx();
     const wb = XLSX.read(buf, {type:'array'});
     const flat = tvaDetectFlatTarget(wb);
     if(flat){ await tvaUploadFlatTarget(flat, quarter, statusEl); return; }
@@ -2940,6 +2968,7 @@ async function handleTvaAchievementFileUpload(file){
   statusEl.innerHTML = '<div class="loading">Processing workbook…</div>';
   try{
     const buf = await file.arrayBuffer();
+    await ensureXlsx();
     const wb = XLSX.read(buf, {type:'array'});
     const ws = wb.Sheets[wb.SheetNames[0]];
     const grid = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null});
@@ -3329,6 +3358,7 @@ async function handleInvestmentRequiredUpload(file){
   statusEl.innerHTML = '<div class="loading">Processing…</div>';
   try{
     const buf = await file.arrayBuffer();
+    await ensureXlsx();
     const wb = XLSX.read(buf, {type:'array'});
     const ws = wb.Sheets[wb.SheetNames[0]];
     const grid = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null});
@@ -3359,6 +3389,7 @@ async function handleReceivableUpload(file){
   statusEl.innerHTML = '<div class="loading">Processing…</div>';
   try{
     const buf = await file.arrayBuffer();
+    await ensureXlsx();
     const wb = XLSX.read(buf, {type:'array'});
     const ws = wb.Sheets[wb.SheetNames[0]];
     const grid = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:null});
@@ -3405,6 +3436,7 @@ async function handleStockCreditUpload(file){
   statusEl.innerHTML = '<div class="loading">Processing…</div>';
   try{
     const buf = await file.arrayBuffer();
+    await ensureXlsx();
     const wb = XLSX.read(buf, {type:'array'});
     // If the file has multiple sheets (e.g. one per date), try to find the
     // one matching the entered date; otherwise use the last sheet, since a
@@ -3703,6 +3735,7 @@ async function handleCreditTermsUpload(file){
   statusEl.innerHTML = '<div class="loading">Processing…</div>';
   try{
     const buf = await file.arrayBuffer();
+    await ensureXlsx();
     const wb = XLSX.read(buf, {type:'array'});
     // The workbook may hold other sheets — use the first one that has a Town column and a Credit column.
     let grid=null, headerRow=-1, sheetUsed=null;
@@ -3752,6 +3785,7 @@ async function handleTargetValueUpload(file){
   statusEl.innerHTML = '<div class="loading">Processing…</div>';
   try{
     const buf = await file.arrayBuffer();
+    await ensureXlsx();
     const wb = XLSX.read(buf, {type:'array'});
     // First sheet that has a Town column and a Target column (a workbook may also hold a review/check sheet).
     let grid=null, headerRow=-1;
@@ -3808,6 +3842,7 @@ async function handleOrderStatusUpload(file){
   statusEl.innerHTML = '<div class="loading">Processing…</div>';
   try{
     const buf = await file.arrayBuffer();
+    await ensureXlsx();
     const wb = XLSX.read(buf, {type:'array'});
     const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1, raw:true, defval:null});
     let headerRow=-1;
