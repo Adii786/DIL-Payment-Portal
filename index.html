@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="preconnect" href="https://dil-api.adnanmustafa8102021.workers.dev" crossorigin>
+<link rel="preconnect" href="https://dil-api.dilsales.workers.dev" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <noscript><link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet"></noscript>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -229,7 +229,7 @@ window.addEventListener('load', ()=>{ setTimeout(()=>{ ensureXlsx().catch(()=>{}
 // restricted by the Row Level Security policies set up in supabase_schema.sql.
 // Requests go through our own Cloudflare proxy because some mobile networks block supabase.co directly.
 // Direct address (fallback): https://nqxljjrkafcjfxjpfcao.supabase.co
-const SUPABASE_URL = 'https://dil-api.adnanmustafa8102021.workers.dev';       // e.g. https://abcxyz.supabase.co
+const SUPABASE_URL = 'https://dil-api.dilsales.workers.dev';       // e.g. https://abcxyz.supabase.co
 const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5xeGxqanJrYWZjamZ4anBmY2FvIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ3OTUzMTUsImV4cCI6MjEwMDM3MTMxNX0.IeF-JviusILsTdBMOGMwWpyrdTSLPdDHxn_TUdpbxoo';
 
 const SUPABASE_CONFIGURED = !SUPABASE_URL.includes('YOUR_') && !SUPABASE_ANON_KEY.includes('YOUR_');
