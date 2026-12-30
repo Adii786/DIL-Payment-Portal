@@ -254,16 +254,16 @@ const TOWN_TO_RSM = {};
 RSM_IDS.forEach(id => TOWN_DATA[id].towns.forEach(t => { TOWN_TO_RSM[t.toLowerCase()] = {rsmId:id, town:t}; }));
 
 const USERS = {
-  yaqoob:{password:'yaqoob2026', role:'rsm', rsmId:'yaqoob'},
-  jamal:{password:'jamal2026', role:'rsm', rsmId:'jamal'},
-  hashim:{password:'Hashim@143', role:'rsm', rsmId:'hashim'},
-  sajid:{password:'sajid2026', role:'rsm', rsmId:'sajid'},
-  arif:{password:'arif2026', role:'rsm', rsmId:'arif'},
-  nsm:{password:'nsm2026', role:'nsm'},
-  adnan:{password:'adnan2026', role:'admin'},
-  rashid:{password:'rashid2026', role:'cs'},
-  basit:{password:'basit2026', role:'tsm', name:'Abdul Basit', roleLabel:'TSM', customTowns:['Larkana','Sukkur','Rahimyar Khan','Sadiqabad','Quetta']},
-  qaiser:{password:'qaiser2026', role:'tsm', name:'Qaiser Raza Baig', roleLabel:'TSM', customTowns:['Faisalabad','Sahiwal','Okara','Pak Pattan','Burewala']}
+  yaqoob:{password:'maple2768', role:'rsm', rsmId:'yaqoob'},
+  jamal:{password:'amber6796', role:'rsm', rsmId:'jamal'},
+  hashim:{password:'cedar5907', role:'rsm', rsmId:'hashim'},
+  sajid:{password:'lotus5567', role:'rsm', rsmId:'sajid'},
+  arif:{password:'pearl7324', role:'rsm', rsmId:'arif'},
+  nsm:{password:'tiger6183', role:'nsm'},
+  adnan:{password:'river9387', role:'admin'},
+  rashid:{password:'orbit2100', role:'cs'},
+  basit:{password:'mango8131', role:'tsm', name:'Abdul Basit', roleLabel:'TSM', customTowns:['Larkana','Sukkur','Rahimyar Khan','Sadiqabad','Quetta']},
+  qaiser:{password:'falcon9103', role:'tsm', name:'Qaiser Raza Baig', roleLabel:'TSM', customTowns:['Faisalabad','Sahiwal','Okara','Pak Pattan','Burewala']}
 };
 
 /* ============================= STATE ============================= */
@@ -303,7 +303,7 @@ let state = {
 // Keeps the logged-in user and current screen across a page refresh.
 // This deploys as a standalone site (GitHub Pages), so localStorage works normally
 // in the actual browser it's installed/opened in.
-const SESSION_KEY = 'dil_portal_session_v1';
+const SESSION_KEY = 'dil_portal_session_v2';
 function saveSession(){
   try{
     localStorage.setItem(SESSION_KEY, JSON.stringify({
@@ -407,10 +407,11 @@ async function dbDeleteEntry(id){
 
 /* ---- month-range fetch, aggregated by town, for one RSM (MTD tab) ---- */
 async function buildRsmDateRange(rsmId, dateFrom, dateTo){
-  const [plansRes, entriesRes] = await Promise.all([
-    sb.from('payment_plans').select('*').eq('rsm_id',rsmId).gte('plan_date',dateFrom).lte('plan_date',dateTo),
-    sb.from('payment_entries').select('*').eq('rsm_id',rsmId).gte('entry_date',dateFrom).lte('entry_date',dateTo)
+  const [plansData, entriesData] = await Promise.all([
+    fetchAllFast('payment_plans', 'rsm_id,town,plan_date,amount', q=>q.eq('rsm_id',rsmId).gte('plan_date',dateFrom).lte('plan_date',dateTo)),
+    fetchAllFast('payment_entries', 'rsm_id,town,entry_date,amount', q=>q.eq('rsm_id',rsmId).gte('entry_date',dateFrom).lte('entry_date',dateTo))
   ]);
+  const plansRes = {data: plansData}, entriesRes = {data: entriesData};
   const towns = TOWN_DATA[rsmId].towns;
   const agg = {}; towns.forEach(t=>agg[t]={plan:0,received:0,daysReported:new Set()});
   (plansRes.data||[]).forEach(p=>{ if(agg[p.town]){ agg[p.town].plan += Number(p.amount); agg[p.town].daysReported.add(p.plan_date); }});
@@ -435,10 +436,11 @@ async function loadNsmDailyAll(date){
 /* ---- month-range fetch across ALL RSMs (NSM MTD dashboard) ---- */
 async function loadNsmMtdAll(){
   const dateFrom = firstOfMonth(todayStr()), dateTo = todayStr();
-  const [plansRes, entriesRes] = await Promise.all([
-    sb.from('payment_plans').select('*').gte('plan_date',dateFrom).lte('plan_date',dateTo),
-    sb.from('payment_entries').select('*').gte('entry_date',dateFrom).lte('entry_date',dateTo)
+  const [plansData, entriesData] = await Promise.all([
+    fetchAllFast('payment_plans', 'rsm_id,town,plan_date,amount', q=>q.gte('plan_date',dateFrom).lte('plan_date',dateTo)),
+    fetchAllFast('payment_entries', 'rsm_id,town,entry_date,amount', q=>q.gte('entry_date',dateFrom).lte('entry_date',dateTo))
   ]);
+  const plansRes = {data: plansData}, entriesRes = {data: entriesData};
   const daysElapsed = daysBetweenInclusive(dateFrom, dateTo);
   const out = {};
   RSM_IDS.forEach(id=>{
@@ -455,10 +457,11 @@ async function loadNsmMtdAll(){
 /* ---- fiscal-year-to-date fetch across ALL RSMs (NSM YTD dashboard) ---- */
 async function loadNsmYtdAll(){
   const dateFrom = fiscalYearStart(todayStr()), dateTo = todayStr();
-  const [plansRes, entriesRes] = await Promise.all([
-    sb.from('payment_plans').select('*').gte('plan_date',dateFrom).lte('plan_date',dateTo),
-    sb.from('payment_entries').select('*').gte('entry_date',dateFrom).lte('entry_date',dateTo)
+  const [plansData, entriesData] = await Promise.all([
+    fetchAllFast('payment_plans', 'rsm_id,town,plan_date,amount', q=>q.gte('plan_date',dateFrom).lte('plan_date',dateTo)),
+    fetchAllFast('payment_entries', 'rsm_id,town,entry_date,amount', q=>q.gte('entry_date',dateFrom).lte('entry_date',dateTo))
   ]);
+  const plansRes = {data: plansData}, entriesRes = {data: entriesData};
   const daysElapsed = daysBetweenInclusive(dateFrom, dateTo);
   const out = {};
   RSM_IDS.forEach(id=>{
@@ -719,9 +722,18 @@ function render(){
   if(!SUPABASE_CONFIGURED){ app.innerHTML = renderSetupBanner(); return; }
   if(!state.user){ app.innerHTML = renderLogin(); return; }
   const gen = ++renderGen;
-  if(state.user.role==='rsm'){ app.innerHTML = renderRsmShell(); loadRsmView(gen); }
-  else if(state.user.role==='tsm'){ app.innerHTML = renderTsmShell(); loadTsmView(gen); }
-  else { app.innerHTML = renderNsmShell(); loadNsmView(gen); }
+  const showLoadErr = (bodyId)=>(e)=>{
+    // Any failed request on first load must show a message, not leave "Loading…" on screen forever.
+    console.error(e);
+    const b = document.getElementById(bodyId);
+    if(b && gen===renderGen){
+      const net = /failed to fetch|load failed|network|timeout|abort/i.test((e&&e.message)||String(e||''));
+      b.innerHTML = '<div class="err">'+(net ? 'Could not reach the server. Please check your internet connection (try Wi-Fi or mobile data), then tap Retry.' : 'Could not load data: '+esc((e&&e.message)||String(e)))+' <button class="link-btn" onclick="resetAllViewState();render();">Retry</button></div>';
+    }
+  };
+  if(state.user.role==='rsm'){ app.innerHTML = renderRsmShell(); loadRsmView(gen).catch(showLoadErr('rsmBody')); }
+  else if(state.user.role==='tsm'){ app.innerHTML = renderTsmShell(); loadTsmView(gen).catch(showLoadErr('nsmBody')); }
+  else { app.innerHTML = renderNsmShell(); loadNsmView(gen).catch(showLoadErr('nsmBody')); }
 }
 
 function renderSetupBanner(){
@@ -850,8 +862,11 @@ async function loadRsmView(gen){
   const rsmId = state.user.rsmId;
   const body = document.getElementById('rsmBody');
   if(state.rsmView==='today'){
-    if(!state.todayRecord) state.todayRecord = await getRecord(rsmId, todayStr());
-    if(!state.overdueMap) state.overdueMap = await fetchOverdueMap(rsmId);
+    const [rec, od] = await Promise.all([
+      state.todayRecord ? state.todayRecord : getRecord(rsmId, todayStr()),
+      state.overdueMap ? state.overdueMap : fetchOverdueMap(rsmId)
+    ]);
+    state.todayRecord = rec; state.overdueMap = od;
     if(gen===renderGen) body.innerHTML = renderRsmToday();
   } else if(state.rsmView==='yesterday'){
     if(!state.yesterdayRecord) state.yesterdayRecord = await getRecord(rsmId, todayStr(-1));
@@ -1641,6 +1656,7 @@ async function pollNsmBody(){
   if(!body) return; // NSM screen not currently mounted
   const gen = renderGen; // capture now — if navigation happens during this fetch, skip the stale write below
   const startedView = state.nsmView;
+  if(startedView!=='daily' && state.nsmLastUpdated && (Date.now()-state.nsmLastUpdated.getTime())<180000) return; // MTD/YTD are heavy: refresh every 3 min, not 20 s
   state.nsmOverdueMap = await fetchOverdueMap(null); // always pick up the latest "as of" overdue upload
   if(startedView==='daily'){
     state.nsmDailyRecords = await loadNsmDailyAll(state.nsmDate);
@@ -1971,8 +1987,7 @@ let tvaCache = { hierarchy:null, familyMeta:null };
 async function fetchProductHierarchyV4(force){
   if(tvaCache.hierarchy && !force) return tvaCache.hierarchy;
   if(!sb) return {};
-  const {data, error} = await sb.from('product_hierarchy_v4').select('*');
-  if(error){ console.error(error); return {}; }
+  const data = await fetchAllFast('product_hierarchy_v4', 'sku_code,sku_name,family', q=>q, 'sku_code');
   const map = {};
   (data||[]).forEach(r=> map[r.sku_code] = {sku_name:r.sku_name, family:r.family});
   tvaCache.hierarchy = map;
@@ -2008,35 +2023,60 @@ function accRow(map, key, qty, value){
 function accMerge(dst, src){ dst.q += src.q; dst.v += src.v; dst.qn += src.qn; }
 async function fetchQuarterlyTarget(quarter, town){
   if(!sb) return {};
-  const {data, error} = await sb.from('quarterly_target').select('*').eq('quarter',quarter).eq('town',town);
-  if(error){ console.error(error); return {}; }
+  const data = await fetchAllFast('quarterly_target', 'family,target_qty,target_value', q=>q.eq('quarter',quarter).eq('town',town));
   const map = {};
   (data||[]).forEach(r=> accRow(map, r.family, r.target_qty, r.target_value));
   return map;
 }
 async function fetchQuarterlyTargetBulk(quarter, towns){
   if(!sb) return {};
-  const data = await fetchAllPaged(()=> sb.from('quarterly_target').select('*').eq('quarter',quarter).in('town', towns).order('id'));
+  const data = await fetchAllFast('quarterly_target', 'town,family,target_qty,target_value', q=>q.eq('quarter',quarter).in('town', towns));
   const byTown = {};
   data.forEach(r=>{ accRow(byTown[r.town] || (byTown[r.town]={}), r.family, r.target_qty, r.target_value); });
   return byTown;
 }
 async function fetchAchievementQtyV2(month, metric, town){
   if(!sb) return {};
-  const {data, error} = await sb.from('monthly_achievement_primary_v2').select('*').eq('month',month).eq('metric',metric).eq('town',town);
-  if(error){ console.error(error); return {}; }
+  const data = await fetchAllFast('monthly_achievement_primary_v2', 'sku_code,qty,value', q=>q.eq('month',month).eq('metric',metric).eq('town',town));
   const map = {};
   (data||[]).forEach(r=> accRow(map, r.sku_code, r.qty, r.value));
   return map;
 }
 async function fetchAchievementQtyV2Bulk(month, metric, towns){
   if(!sb) return {};
-  const data = await fetchAllPaged(()=> sb.from('monthly_achievement_primary_v2').select('*').eq('month',month).eq('metric',metric).in('town', towns).order('id'));
+  const data = await fetchAllFast('monthly_achievement_primary_v2', 'town,sku_code,qty,value', q=>q.eq('month',month).eq('metric',metric).in('town', towns));
   const byTown = {};
   data.forEach(r=>{ accRow(byTown[r.town] || (byTown[r.town]={}), r.sku_code, r.qty, r.value); });
   return byTown;
 }
 /* Paginates past Supabase's 1000-row response cap — see earlier fix, same principle applies here. */
+/* Fast, complete fetch: Supabase returns at most 1000 rows per request, so large reads must be paged.
+   The first page also returns the total row count, then every remaining page is requested IN PARALLEL
+   (5 at a time) instead of one after another. Only the columns actually needed are requested.
+   Throws on any error so the screen shows a message instead of silently using partial data. */
+async function fetchAllFast(table, cols, filt, orderCol){
+  const PAGE = 1000, CONC = 5;
+  const mk = (from, to, cnt)=> filt(sb.from(table).select(cols, cnt ? {count:'exact'} : {})).order(orderCol||'id').range(from, to);
+  const first = await mk(0, PAGE-1, true);
+  if(first.error) throw new Error(first.error.message || String(first.error));
+  let all = first.data || [];
+  if(all.length < PAGE) return all;
+  if(typeof first.count === 'number'){
+    const offs = []; for(let o=PAGE; o<first.count; o+=PAGE) offs.push(o);
+    for(let i=0; i<offs.length; i+=CONC){
+      const batch = await Promise.all(offs.slice(i, i+CONC).map(o=> mk(o, o+PAGE-1, false)));
+      for(const b of batch){ if(b.error) throw new Error(b.error.message || String(b.error)); all = all.concat(b.data||[]); }
+    }
+    return all;
+  }
+  for(let off=PAGE;;off+=PAGE){
+    const r = await mk(off, off+PAGE-1, false);
+    if(r.error) throw new Error(r.error.message || String(r.error));
+    all = all.concat(r.data||[]);
+    if(!r.data || r.data.length < PAGE) break;
+  }
+  return all;
+}
 async function fetchAllPaged(queryBuilderFn){
   const pageSize = 1000;
   let offset = 0, all = [];
@@ -2454,9 +2494,9 @@ async function loadTvaUploadView(gen){
 }
 async function fetchHierarchyList(){
   if(!sb) return [];
-  const {data, error} = await sb.from('product_hierarchy_v4').select('*').order('family').order('sku_code');
-  if(error){ console.error(error); return []; }
-  return data||[];
+  const data = await fetchAllFast('product_hierarchy_v4', 'sku_code,sku_name,family', q=>q, 'sku_code');
+  data.sort((a,b)=> String(a.family).localeCompare(String(b.family)) || String(a.sku_code).localeCompare(String(b.sku_code)));
+  return data;
 }
 async function fetchFamilyMetaList(){
   if(!sb) return [];
